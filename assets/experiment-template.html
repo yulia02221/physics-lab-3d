@@ -1,0 +1,546 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__ · 3D 交互物理实验</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%232563eb'/%3E%3Ccircle cx='12' cy='12' r='5' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="https://fastly.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<style>
+:root{--bg:#e8edf3;--panel:#fffffff2;--line:#e2e8f0;--text:#0f172a;--muted:#64748b;--accent:#2563eb;--accent-soft:#dbe7ff;--shadow:0 8px 28px rgba(15,23,42,.12)}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{font:14px/1.5 "Microsoft YaHei","PingFang SC","Hiragino Sans GB","Noto Sans SC","Segoe UI",system-ui,sans-serif;color:var(--text);background:var(--bg);overflow:hidden;-webkit-font-smoothing:antialiased}
+button,select,input{font:inherit;color:inherit}button{cursor:pointer}
+/* ---------- 整体布局：左参数 / 中舞台 / 右公式 ---------- */
+#app{display:grid;grid-template-columns:300px minmax(0,1fr) 348px;grid-template-rows:56px minmax(0,1fr) 72px;height:100vh;transition:grid-template-columns .25s ease}
+#app.no-left{grid-template-columns:0 minmax(0,1fr) 348px}
+#app.no-right{grid-template-columns:300px minmax(0,1fr) 0}
+#app.boot{transition:none}   /* 首帧不要动画，否则启动时舞台宽度是中间值，相机位姿会算错 */
+header{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:0 18px;background:#fff;border-bottom:1px solid var(--line);z-index:5}
+.brand{display:flex;align-items:center;gap:12px;min-width:0}
+.brand h1{font-size:17px;margin:0;font-weight:700;white-space:nowrap}
+.hdr-actions{display:flex;align-items:center;gap:8px}
+.badge{font-size:12px;padding:4px 10px;border-radius:999px;background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;white-space:nowrap}
+.badge.err{background:#fef2f2;color:#b91c1c;border-color:#fecaca}
+.ghost{border:1px solid var(--line);background:#fff;border-radius:9px;padding:6px 12px;font-size:13px;color:#334155;white-space:nowrap}
+.ghost.on{background:var(--accent-soft);border-color:#b7cdf9;color:#1d4ed8}
+.panel{background:var(--panel);overflow-y:auto;overflow-x:hidden;min-width:0;scrollbar-width:thin}
+#left{border-right:1px solid var(--line)}
+#right{border-left:1px solid var(--line);display:flex;flex-direction:column;overflow:hidden}
+#app.no-left #left,#app.no-right #right{visibility:hidden;border:0}
+.panel section{padding:14px 16px;border-bottom:1px solid #eef2f6}
+.panel h2{font-size:12px;letter-spacing:1.5px;color:var(--muted);margin:0 0 10px;font-weight:700}
+.row{margin-bottom:12px}
+.row .top{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:2px}
+.row label{font-size:13px;color:#334155}
+.row output{font-size:13px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--accent)}
+.row2{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+.row2 label{font-size:13px;color:#334155;white-space:nowrap}
+select{border:1px solid var(--line);border-radius:8px;padding:5px 8px;background:#fff}
+input[type=range]{width:100%;accent-color:var(--accent)}
+.chk{display:flex;align-items:center;gap:8px;padding:4px 0;font-size:13px;color:#334155}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips button{border:1px solid var(--line);background:#fff;border-radius:999px;padding:4px 12px;font-size:12.5px;color:#334155}
+.chips button.active{background:var(--accent-soft);border-color:#b7cdf9;color:#1d4ed8;font-weight:600}
+/* ---------- 舞台 ---------- */
+#stage{position:relative;overflow:hidden;background:#dfe5ec;container-type:inline-size}
+#gl{position:absolute;inset:0;width:100%;height:100%;display:block;outline:none;touch-action:none}
+#mode-tip{position:absolute;top:12px;left:50%;transform:translateX(-50%);width:max-content;max-width:min(680px,calc(100% - 32px));background:#0f172acc;color:#fff;font-size:13px;padding:7px 14px;border-radius:14px;z-index:2;text-align:center;line-height:1.45}
+/* 读数条贴着舞台底部，不要遮挡实验器材和落点 */
+#hud{position:absolute;left:12px;right:12px;bottom:12px;display:flex;flex-wrap:wrap;align-items:center;gap:6px 0;background:#ffffffd9;backdrop-filter:blur(8px);border:1px solid #fff;border-radius:12px;box-shadow:var(--shadow);padding:7px 4px;z-index:2;pointer-events:none}
+#hud .cell{flex:1 1 78px;min-width:76px;padding:0 8px;border-left:1px solid #e2e8f0;display:flex;flex-direction:column;gap:1px}
+#hud .cell:first-child{border-left:0}
+#hud .cell span{font-size:11.5px;color:var(--muted);white-space:nowrap}
+#hud .cell b{font-size:15px;font-variant-numeric:tabular-nums;white-space:nowrap}
+#fatal{position:absolute;inset:0;display:grid;place-content:center;gap:8px;text-align:center;background:#f8fafc;z-index:9;padding:24px}
+#fatal[hidden]{display:none}   /* 作者样式里的 display 会盖过 hidden 属性，必须显式关掉 */
+/* ---------- 公式 / 数据 ---------- */
+.tabs{display:flex;gap:4px;padding:10px 12px 0;border-bottom:1px solid var(--line)}
+.tabs button{border:0;background:transparent;padding:8px 14px;border-radius:9px 9px 0 0;font-weight:600;color:#475569}
+.tabs button.active{background:var(--accent-soft);color:#1d4ed8}
+.tab{flex:1;overflow-y:auto;padding:12px 14px}
+.tab[hidden]{display:none}
+.fcard{border:1px solid var(--line);border-left:4px solid var(--c,#64748b);border-radius:12px;padding:10px 12px;margin-bottom:10px;background:#fff}
+.fcard h3{margin:0 0 6px;font-size:13.5px}
+.fcard .tex{overflow-x:auto;padding:2px 0}
+.fcard p{margin:6px 0 0;font-size:12.5px;color:#475569}
+.fcard .live{margin-top:8px;padding:6px 8px;border-radius:8px;background:#f1f5f9;font-size:12.5px;font-variant-numeric:tabular-nums;white-space:pre-wrap}
+.data-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-size:12.5px;color:#475569}
+.mini{border:1px solid var(--line);background:#fff;border-radius:7px;padding:3px 9px;font-size:12px}
+table{width:100%;border-collapse:collapse;font-size:12.5px;font-variant-numeric:tabular-nums}
+th,td{padding:4px 6px;border-bottom:1px solid #eef2f6;text-align:right}
+th{color:var(--muted);font-weight:600}
+.empty{color:var(--muted);font-size:12.5px;padding:16px 4px;text-align:center}
+/* ---------- 底部播放控制 ---------- */
+footer{grid-column:1/-1;display:flex;align-items:center;gap:12px;padding:0 18px;background:#fff;border-top:1px solid var(--line);z-index:5}
+.play{border:0;background:var(--accent);color:#fff;border-radius:12px;padding:10px 22px;font-weight:700;min-width:118px}
+.play.paused{background:#0f172a}
+.ibtn{border:1px solid var(--line);background:#fff;border-radius:12px;padding:9px 14px;font-weight:600;color:#334155}
+.timeline{flex:1;min-width:120px}
+.tl{display:flex;justify-content:space-between;font-size:12px;color:var(--muted)}
+.speed{display:flex;align-items:center;gap:6px;font-size:12.5px;color:#475569;white-space:nowrap}
+@media (max-width:1180px){.brand h1{font-size:15px}}
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://fastly.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://fastly.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="app" class="boot">
+  <header>
+    <div class="brand"><h1>__TITLE__</h1><span id="gl-badge" class="badge">WebGL2 检测中…</span></div>
+    <div class="hdr-actions">
+      <button id="btn-left" class="ghost on">参数面板</button>
+      <button id="btn-right" class="ghost on">公式面板</button>
+      <button id="btn-present" class="ghost">演示模式</button>
+    </div>
+  </header>
+
+  <aside id="left" class="panel">
+    <section>
+      <h2>实验参数</h2>
+      <div class="row"><div class="top"><label for="p1">速度 v</label><output id="p1-out">1.00 m/s</output></div>
+        <input type="range" id="p1" min="0.2" max="2" step="0.05" value="1"></div>
+      <div class="row2"><label for="dt">频闪间隔 Δt</label>
+        <select id="dt"><option value="0.1">0.10 s</option><option value="0.2" selected>0.20 s</option><option value="0.4">0.40 s</option></select></div>
+    </section>
+    <section>
+      <h2>显示</h2>
+      <label class="chk"><input type="checkbox" id="show-traj" checked>运动轨迹</label>
+      <label class="chk"><input type="checkbox" id="show-strobe" checked>频闪位置（等时间间隔）</label>
+    </section>
+    <section>
+      <h2>视角</h2>
+      <div class="chips" id="cam-presets">
+        <button data-cam="oblique" class="active">斜视</button><button data-cam="front">正视</button><button data-cam="top">俯视</button>
+      </div>
+    </section>
+  </aside>
+
+  <main id="stage">
+    <canvas id="gl"></canvas>
+    <div id="mode-tip">观察：<b>频闪点</b>之间距离相等 → 小球做匀速直线运动</div>
+    <div id="hud">
+      <div class="cell"><span>时间 t</span><b id="hud-t">0.000 s</b></div>
+      <div class="cell"><span>位移 x</span><b id="hud-x">0.000 m</b></div>
+      <div class="cell"><span>速度 v</span><b id="hud-v">1.00 m/s</b></div>
+    </div>
+    <div id="fatal" hidden></div>
+  </main>
+
+  <aside id="right" class="panel">
+    <div class="tabs" id="tabs"><button data-tab="formula" class="active">公式</button><button data-tab="data">数据</button></div>
+    <div class="tab" id="tab-formula"></div>
+    <div class="tab" id="tab-data" hidden>
+      <div class="data-head"><span>频闪记录（Δt = <b id="data-dt">0.20</b> s）</span><button class="mini" id="btn-csv">导出 CSV</button></div>
+      <div id="data-body"></div>
+    </div>
+  </aside>
+
+  <footer>
+    <button id="btn-play" class="play">发射</button>
+    <button id="btn-reset" class="ibtn" title="重置 (R)">重置</button>
+    <button id="btn-step" class="ibtn" title="前进一个频闪间隔 (→)">单步</button>
+    <div class="timeline">
+      <input type="range" id="time" min="0" max="1000" step="1" value="0" aria-label="时间轴">
+      <div class="tl"><span>t = <b id="t-now">0.000</b> s</span><span>总时间 T = <b id="t-total">1.200</b> s</span></div>
+    </div>
+    <label class="speed">播放速度
+      <select id="speed"><option value="1">1× 实时</option><option value="0.5">0.5×</option><option value="0.25" selected>0.25× 慢放</option><option value="0.1">0.1×</option></select>
+    </label>
+  </footer>
+</div>
+
+<script>
+  // 运行时错误收集（自动化检查读取 window.__errs 或 <html data-errs>）
+  window.__errs = [];
+  window.addEventListener('error', function (e) { window.__errs.push((e.message || '') + ' @' + (e.filename || '') + ':' + (e.lineno || '')); document.documentElement.dataset.errs = JSON.stringify(window.__errs.slice(-6)); });
+  window.addEventListener('unhandledrejection', function (e) { window.__errs.push('rejection: ' + ((e.reason && e.reason.message) || e.reason)); document.documentElement.dataset.errs = JSON.stringify(window.__errs.slice(-6)); });
+  // three.js 加载失败（断网 / CDN 被拦截）时给出明确提示
+  window.__labFatal = function () {
+    var el = document.getElementById('fatal');
+    if (el.hidden) { el.hidden = false; el.innerHTML = '<b>3D 引擎加载失败</b><span>请检查网络后刷新页面（需要访问 jsDelivr CDN）。</span>'; }
+  };
+</script>
+
+<script type="module" onerror="window.__labFatal()">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+/* ============================================================
+ * 1. 基础设施（所有实验共用，一般不用改）
+ * ============================================================ */
+const $ = (id) => document.getElementById(id);
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const f2 = (v) => v.toFixed(2), f3 = (v) => v.toFixed(3);
+const fatal = (msg) => { const el = $('fatal'); el.hidden = false; el.innerHTML = `<b>无法启动 3D 实验</b><span>${msg}</span>`; };
+
+// 画质档位：?q=low|medium|high 可手动指定；默认按显卡自动选择，帧率过低时再自动降档
+const QUALITY = { low: { shadow: 1024, dpr: 1 }, medium: { shadow: 2048, dpr: 1.5 }, high: { shadow: 4096, dpr: 2 } };
+const qParam = new URLSearchParams(location.search).get('q');
+const qForced = !!QUALITY[qParam];
+const canvas = $('gl');
+const gl = canvas.getContext('webgl2', { antialias: qParam !== 'low', alpha: false, powerPreference: 'high-performance' });
+if (!gl) {
+  fatal('当前浏览器或显卡不支持 WebGL2。请使用新版 Chrome / Edge / Firefox，并确认已开启硬件加速。');
+  const b = $('gl-badge'); b.textContent = 'WebGL2 不可用'; b.classList.add('err');
+  throw new Error('WebGL2 unavailable');
+}
+const renderer = new THREE.WebGLRenderer({ canvas, context: gl, antialias: qParam !== 'low' });
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+const dbgInfo = gl.getExtension('WEBGL_debug_renderer_info');
+const gpuName = dbgInfo ? String(gl.getParameter(dbgInfo.UNMASKED_RENDERER_WEBGL)) : '';
+const lowSpec = /swiftshader|llvmpipe|software|basic render/i.test(gpuName);   // 无 GPU 加速
+let qLevel = QUALITY[qParam] ? qParam : (lowSpec ? 'low' : 'high');
+let Q = QUALITY[qLevel];
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, Q.dpr));
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xe9edf2);
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;      // 室内环境光照：金属/玻璃反射的来源
+scene.environmentIntensity = 0.55;
+
+const camera = new THREE.PerspectiveCamera(40, 1, 0.05, 60);
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = true;
+controls.maxPolarAngle = Math.PI * 0.495;
+
+const key = new THREE.DirectionalLight(0xffffff, 2.2);                          // 主光：唯一的投影光源
+key.position.set(2.2, 3.6, 2.4);
+key.castShadow = true;
+key.shadow.mapSize.set(Q.shadow, Q.shadow);
+Object.assign(key.shadow.camera, { left: -2.5, right: 2.5, top: 2.5, bottom: -2.5, near: 0.5, far: 12 });
+key.shadow.bias = -0.0004; key.shadow.normalBias = 0.02;
+scene.add(key);
+
+function resize() {
+  const st = $('stage'), w = st.clientWidth, h = st.clientHeight;
+  if (!w || !h) return;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  // 保持水平视场约 46°，窄屏时自动加大竖直视场
+  camera.fov = clamp(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(23)) / camera.aspect) * 180 / Math.PI, 28, 62);
+  camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe($('stage'));
+
+/* ============================================================
+ * 2. 实验常量与状态（实验特定：按自己的实验改）
+ * ============================================================ */
+const R = 0.03, L = 1.2;                 // 小球半径、导轨有效长度（米）。全部用国际单位
+const sim = {
+  v: 1, dt: 0.2, T: L / 1,               // 可调参数 + 派生量
+  t: 0, phase: 'ready',                  // ready → flight → done
+  playing: false, stepTo: null, speed: 0.25,
+};
+const show = { traj: true, strobe: true };
+
+/* ============================================================
+ * 3. 场景搭建（实验特定）
+ * ============================================================ */
+let ball, trail;
+const ghosts = [];
+function canvasTexture(w, h, draw) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  return t;
+}
+function buildScene() {
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(14, 14), new THREE.MeshStandardMaterial({ color: 0xb9bec6, roughness: 0.92 }));
+  floor.rotation.x = -Math.PI / 2; floor.position.y = -0.75; floor.receiveShadow = true; scene.add(floor);
+
+  const wood = new THREE.MeshPhysicalMaterial({ color: 0xb98a55, roughness: 0.55, clearcoat: 0.25, clearcoatRoughness: 0.4 });
+  const iron = new THREE.MeshStandardMaterial({ color: 0x2b2f36, roughness: 0.5, metalness: 0.8 });
+  const top = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.05, 0.9), wood);
+  top.position.y = -0.025; top.castShadow = top.receiveShadow = true; scene.add(top);
+  for (const [x, z] of [[-1.1, -0.38], [1.1, -0.38], [-1.1, 0.38], [1.1, 0.38]]) {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.7, 0.05), iron);
+    leg.position.set(x, -0.4, z); leg.castShadow = true; scene.add(leg);
+  }
+  // 刻度尺：Canvas 程序化贴图，1 cm 一格，每 10 cm 标数
+  const rulerTex = canvasTexture(2048, 128, (g, W, H) => {
+    g.fillStyle = '#f7f3e8'; g.fillRect(0, 0, W, H);
+    g.strokeStyle = '#1e293b'; g.fillStyle = '#1e293b'; g.font = '28px sans-serif'; g.textAlign = 'center';
+    for (let i = 0; i <= 140; i++) {
+      const x = 40 + i * (W - 80) / 140;
+      g.lineWidth = i % 10 === 0 ? 3 : 1.5; g.beginPath(); g.moveTo(x, 0); g.lineTo(x, i % 10 === 0 ? 52 : (i % 5 === 0 ? 38 : 24)); g.stroke();
+      if (i % 10 === 0) g.fillText((i / 100).toFixed(1), x, 92);
+    }
+  });
+  const ruler = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 0.0875), new THREE.MeshStandardMaterial({ map: rulerTex, roughness: 0.8 }));
+  ruler.rotation.x = -Math.PI / 2; ruler.position.set(0.7 - 0.0273, 0.0012, 0.12); ruler.receiveShadow = true; scene.add(ruler);
+
+  ball = new THREE.Mesh(new THREE.SphereGeometry(R, 48, 32), new THREE.MeshStandardMaterial({ color: 0xdfe3e8, metalness: 1, roughness: 0.12 }));
+  ball.castShadow = true; scene.add(ball);
+  trail = new THREE.Mesh(new THREE.BoxGeometry(1, 0.004, 0.008), new THREE.MeshBasicMaterial({ color: 0xf59e0b }));
+  trail.position.set(0, R, 0); scene.add(trail);
+  const ghostMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.6, transparent: true, opacity: 0.45, depthWrite: false });
+  for (let k = 1; k <= 40; k++) { const g = new THREE.Mesh(ball.geometry, ghostMat); g.visible = false; g.renderOrder = 2; scene.add(g); ghosts.push(g); }
+}
+
+/* ============================================================
+ * 4. 物理模型（实验特定）：有解析解就按时间直接求状态，时间轴才能任意跳转
+ * ============================================================ */
+const xOf = (t) => sim.v * t;                         // 匀速直线运动：x = v t
+function applyParams() {                              // 参数变化 → 重算派生量、同步界面、回到就绪
+  sim.T = L / sim.v;
+  $('p1-out').textContent = f2(sim.v) + ' m/s';
+  $('t-total').textContent = f3(sim.T);
+  $('data-dt').textContent = sim.dt.toFixed(2);
+  resetSim();
+}
+function resetSim() {
+  sim.phase = 'ready'; sim.t = 0; sim.stepTo = null; sim.playing = false;
+  lastStrobe = 0; tableDirty = true;
+}
+function tick(dtReal) {                               // 推进仿真时间
+  if (!sim.playing) return;
+  const dt = dtReal * sim.speed;
+  if (sim.phase === 'ready') sim.phase = 'flight';
+  let t1 = sim.t + dt, stopped = false;
+  if (sim.stepTo != null && t1 >= sim.stepTo - 1e-9) { t1 = sim.stepTo; sim.stepTo = null; stopped = true; }
+  sim.t = Math.min(t1, sim.T);
+  if (sim.t >= sim.T - 1e-9) { sim.t = sim.T; sim.phase = 'done'; stopped = true; tableDirty = true; }
+  if (stopped) { sim.playing = false; updatePlayBtn(); }
+}
+
+/* ============================================================
+ * 5. 场景同步（实验特定）：把状态画到场景、读数条、频闪点
+ * ============================================================ */
+let lastStrobe = 0, tableDirty = true, liveClock = 0;
+function renderState() {
+  const x = xOf(sim.t);
+  ball.position.set(x, R, 0);
+  trail.visible = show.traj && sim.phase !== 'ready';
+  trail.scale.x = Math.max(0.001, x); trail.position.x = x / 2;
+  // 频闪：第 k 个点对应 t = k·Δt（k·Δt < T）
+  const n = Math.min(Math.floor((sim.t + 1e-9) / sim.dt), Math.floor((sim.T - 1e-6) / sim.dt));
+  ghosts.forEach((g, i) => { g.visible = show.strobe && i < n; if (g.visible) g.position.set(xOf((i + 1) * sim.dt), R, 0); });
+  if (n !== lastStrobe) { lastStrobe = n; tableDirty = true; }
+  $('hud-t').textContent = f3(sim.t) + ' s';
+  $('hud-x').textContent = f3(x) + ' m';
+  $('hud-v').textContent = f2(sim.v) + ' m/s';
+  $('t-now').textContent = f3(sim.t);
+  return { t: sim.t, x, v: sim.v };
+}
+
+/* ============================================================
+ * 6. 公式面板（实验特定：改 FORMULAS 即可）
+ * ============================================================ */
+const katexReady = import('https://fastly.jsdelivr.net/npm/katex@0.16.11/dist/katex.mjs').then((m) => m.default).catch(() => null);
+const FORMULAS = [
+  { id: 'f1', c: '#2563eb', title: '匀速直线运动', tex: String.raw`x = v t`,
+    note: '相等时间间隔内通过的位移相等。',
+    live: (s) => `x = ${f2(s.v)} × ${f3(s.t)} = ${f3(s.x)} m` },
+  { id: 'f2', c: '#d97706', title: '速度', tex: String.raw`v = \dfrac{\Delta x}{\Delta t}`,
+    note: '频闪照片上相邻两点的间距除以 Δt 就是速度。',
+    live: () => `相邻频闪点间距 Δx = ${f2(sim.v)} × ${sim.dt.toFixed(2)} = ${f3(sim.v * sim.dt)} m` },
+];
+function buildFormulas() {
+  $('tab-formula').innerHTML = FORMULAS.map((f) => `<div class="fcard" style="--c:${f.c}"><h3>${f.title}</h3><div class="tex" id="tex-${f.id}"><code>${f.tex}</code></div>${f.note ? `<p>${f.note}</p>` : ''}${f.live ? `<div class="live" id="live-${f.id}"></div>` : ''}</div>`).join('');
+  katexReady.then((k) => {
+    if (!k) return;                                  // KaTeX 不可用时保留 TeX 源码作为兜底
+    for (const f of FORMULAS) { try { k.render(f.tex, $(`tex-${f.id}`), { displayMode: true, throwOnError: false }); } catch (e) { /* 保留源码 */ } }
+  });
+}
+function updateLive(s) {
+  for (const f of FORMULAS) { if (!f.live) continue; const el = $(`live-${f.id}`), txt = f.live(s); if (el.textContent !== txt) el.textContent = txt; }
+}
+
+/* ============================================================
+ * 7. 数据表与 CSV（实验特定：改列即可）
+ * ============================================================ */
+function strobeRows() {
+  const rows = [];
+  for (let k = 1; k <= lastStrobe; k++) { const t = k * sim.dt; rows.push([k, t, xOf(t), xOf(t) / t]); }
+  if (sim.phase === 'done') rows.push(['终点', sim.T, xOf(sim.T), sim.v]);
+  return rows;
+}
+function renderTable() {
+  const rows = strobeRows(), body = $('data-body');
+  if (!rows.length) { body.innerHTML = '<div class="empty">点击"发射"后，每经过一个频闪间隔 Δt 记录一行数据。</div>'; return; }
+  body.innerHTML = '<table><thead><tr><th>序号</th><th>t / s</th><th>x / m</th><th>x/t</th></tr></thead><tbody>' +
+    rows.map((r) => `<tr><td>${r[0]}</td><td>${f3(r[1])}</td><td>${f3(r[2])}</td><td>${f2(r[3])}</td></tr>`).join('') + '</tbody></table>';
+}
+$('btn-csv').addEventListener('click', () => {
+  const rows = strobeRows(); if (!rows.length) return;
+  const csv = '\uFEFF序号,t/s,x/m,x/t (m/s)\n' + rows.map((r) => [r[0], f3(r[1]), f3(r[2]), f3(r[3])].join(',')).join('\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  a.download = '实验数据.csv'; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+});
+
+/* ============================================================
+ * 8. 交互
+ * ============================================================ */
+const ui = { p1: $('p1'), dt: $('dt'), speed: $('speed'), time: $('time'), play: $('btn-play') };
+function updatePlayBtn() {
+  ui.play.classList.toggle('paused', sim.playing);
+  ui.play.textContent = sim.playing ? '暂停' : (sim.phase === 'ready' ? '发射' : (sim.phase === 'done' ? '重新发射' : '继续'));
+}
+function restartIfEnded() { if (sim.phase === 'done') resetSim(); }
+function togglePlay() {
+  if (sim.playing) { sim.playing = false; sim.stepTo = null; }
+  else { restartIfEnded(); sim.playing = true; }
+  updatePlayBtn();
+}
+function stepOnce() {                                // 前进到下一个频闪时刻后自动暂停
+  restartIfEnded();
+  const k = Math.floor((sim.t + 1e-9) / sim.dt);
+  sim.stepTo = Math.min((k + 1) * sim.dt, sim.T);
+  sim.playing = true; updatePlayBtn();
+}
+ui.p1.addEventListener('input', () => { sim.v = +ui.p1.value; applyParams(); updatePlayBtn(); });
+ui.dt.addEventListener('change', () => { sim.dt = +ui.dt.value; resetSim(); updatePlayBtn(); });
+ui.speed.addEventListener('change', () => { sim.speed = +ui.speed.value; });
+for (const k of ['traj', 'strobe']) $(`show-${k}`).addEventListener('change', (e) => { show[k] = e.target.checked; });
+ui.play.addEventListener('click', togglePlay);
+$('btn-reset').addEventListener('click', () => { resetSim(); updatePlayBtn(); });
+$('btn-step').addEventListener('click', stepOnce);
+ui.time.addEventListener('input', () => {            // 拖动时间轴：直接查看任意时刻
+  sim.playing = false; sim.stepTo = null; sim.phase = 'flight';
+  sim.t = ui.time.value / 1000 * sim.T;
+  updatePlayBtn();
+});
+$('tabs').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('active', x === b));
+  for (const name of ['formula', 'data']) $(`tab-${name}`).hidden = name !== b.dataset.tab;
+});
+
+// —— 面板显隐 / 演示模式 ——
+const app = $('app');
+function setPanels(left, right) {
+  app.classList.toggle('no-left', !left); app.classList.toggle('no-right', !right);
+  $('btn-left').classList.toggle('on', left); $('btn-right').classList.toggle('on', right);
+  const present = !left && !right;
+  $('btn-present').classList.toggle('on', present);
+  $('btn-present').textContent = present ? '退出演示' : '演示模式';
+}
+let panelMemo = [true, true];
+$('btn-left').addEventListener('click', () => setPanels(app.classList.contains('no-left'), !app.classList.contains('no-right')));
+$('btn-right').addEventListener('click', () => setPanels(!app.classList.contains('no-left'), app.classList.contains('no-right')));
+$('btn-present').addEventListener('click', () => {     // 演示模式：隐藏两侧面板；退出时恢复原状
+  const present = app.classList.contains('no-left') && app.classList.contains('no-right');
+  if (present) setPanels(panelMemo[0], panelMemo[1]);
+  else { panelMemo = [!app.classList.contains('no-left'), !app.classList.contains('no-right')]; setPanels(false, false); }
+});
+if (window.innerWidth < 860) setPanels(false, false); else if (window.innerWidth < 1180) setPanels(true, false);
+
+// —— 视角 ——
+const CAMS = { oblique: { p: [1.0, 0.9, 1.9], t: [0.6, 0.05, 0] }, front: { p: [0.6, 0.25, 2.1], t: [0.6, 0.05, 0] }, top: { p: [0.6, 2.4, 0.5], t: [0.6, 0, 0] } };
+let camAnim = null;
+function camPose(name) {                             // 视场被夹到上限（很窄的屏）时再把相机拉远
+  const c = CAMS[name], q = new THREE.Vector3(...c.t), p = new THREE.Vector3(...c.p);
+  p.sub(q).multiplyScalar(Math.max(1, 0.7065 / camera.aspect)).add(q);
+  return { p, q };
+}
+function setCam(name) {
+  document.querySelectorAll('#cam-presets button').forEach((b) => b.classList.toggle('active', b.dataset.cam === name));
+  const { p, q } = camPose(name);
+  camAnim = { t0: performance.now(), dur: 650, p0: camera.position.clone(), q0: controls.target.clone(), p1: p, q1: q };
+}
+document.querySelectorAll('#cam-presets button').forEach((b) => b.addEventListener('click', () => setCam(b.dataset.cam)));
+canvas.addEventListener('pointerdown', () => { camAnim = null; });
+
+window.addEventListener('keydown', (e) => {
+  const tag = e.target.tagName;
+  if (tag === 'BUTTON' || tag === 'SELECT' || (tag === 'INPUT' && e.target.type !== 'range')) return;
+  if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
+  else if (e.key === 'r' || e.key === 'R') { resetSim(); updatePlayBtn(); }
+  else if (e.key === 'ArrowRight') { e.preventDefault(); stepOnce(); }
+});
+
+/* ============================================================
+ * 9. 主循环：推进时间 → 同步场景 → 渲染
+ * ============================================================ */
+const ease = (k) => k * k * (3 - 2 * k);
+let last = performance.now(), frameNo = 0, mirrorClock = 0;
+function frame(now) {
+  requestAnimationFrame(frame);
+  frameNo++;
+  const dtRaw = Math.max(0, (now - last) / 1000), dtReal = Math.min(0.05, dtRaw); last = now;
+  tick(dtReal);
+  const st = renderState();
+  ui.time.value = Math.round(sim.t / sim.T * 1000);
+  liveClock += dtReal;
+  if (liveClock > 0.08) { liveClock = 0; updateLive(st); }
+  if (tableDirty) { tableDirty = false; renderTable(); }
+  if (camAnim) {
+    const k = Math.min(1, (now - camAnim.t0) / camAnim.dur), e = ease(k);
+    camera.position.lerpVectors(camAnim.p0, camAnim.p1, e);
+    controls.target.lerpVectors(camAnim.q0, camAnim.q1, e);
+    if (k >= 1) camAnim = null;
+  }
+  controls.update();
+  renderer.render(scene, camera);
+  mirrorClock += dtReal;
+  if (mirrorClock > 0.2) { mirrorClock = 0; mirrorState(); }
+  adaptQuality(dtRaw);
+}
+
+// 自适应画质：连续两个统计窗口的帧时间中位数都低于约 24 帧/秒才降一档
+// （用中位数而不是平均值，避免截图、切后台等偶发卡顿被误判成性能不足）
+let perfWarm = 0, perfBuf = [], perfSlow = 0;
+function adaptQuality(dt) {
+  if (qForced || document.visibilityState !== 'visible') return;
+  if (perfWarm < 3) { perfWarm += dt; perfBuf.length = 0; return; }   // 跳过启动阶段（着色器编译）
+  perfBuf.push(dt);
+  if (perfBuf.length < 45) return;
+  const median = perfBuf.sort((a, b) => a - b)[22]; perfBuf = [];
+  perfSlow = median > 1 / 24 ? perfSlow + 1 : 0;
+  if (perfSlow >= 2 && qLevel !== 'low') {
+    qLevel = qLevel === 'high' ? 'medium' : 'low';
+    Q = QUALITY[qLevel];
+    key.shadow.mapSize.set(Q.shadow, Q.shadow);
+    if (key.shadow.map) { key.shadow.map.dispose(); key.shadow.map = null; }
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, Q.dpr));
+    resize();
+    perfWarm = 1.5; perfSlow = 0;
+  }
+}
+
+// 状态镜像：把关键状态写到 <html data-lab="…">，自动化检查可直接读取（不依赖脚本上下文）
+function mirrorState() {
+  const c = renderer.domElement, r3 = (v) => +v.toFixed(3);
+  document.documentElement.dataset.lab = JSON.stringify({
+    phase: sim.phase, playing: sim.playing, t: r3(sim.t), T: r3(sim.T), v: sim.v, errs: window.__errs.length,
+    cam: camera.position.toArray().map(r3), aspect: r3(camera.aspect), buf: [c.width, c.height], css: [c.clientWidth, c.clientHeight],
+    frames: frameNo, now: Math.round(performance.now()), quality: qLevel,
+  });
+}
+
+/* ============================================================
+ * 10. 启动
+ * ============================================================ */
+function bootPose() {
+  resize();
+  const { p, q } = camPose('oblique');
+  camera.position.copy(p); controls.target.copy(q);
+}
+buildScene();
+bootPose();
+// 首帧布局稳定后再校正一次相机，并开启面板动画
+requestAnimationFrame(() => requestAnimationFrame(() => { app.classList.remove('boot'); bootPose(); }));
+$('gl-badge').textContent = `WebGL2 ✓ · three.js r${THREE.REVISION}`;
+buildFormulas();
+applyParams();
+updatePlayBtn();
+renderState();
+updateLive({ t: 0, x: 0, v: sim.v });
+requestAnimationFrame(frame);
+
+// 调试入口：在控制台可通过 __lab.sim、__lab.camera 查看状态
+window.__lab = { sim, show, camera, controls, renderer, scene, THREE };
+</script>
+</body>
+</html>
